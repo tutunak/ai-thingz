@@ -12,7 +12,7 @@ Usage examples:
 
   # Record constructs seen + optionally flag as weak spot
   python3 pick-snippet.py update --lang go --constructs "defer,goroutine"
-  python3 pick-snippet.py update --lang go --constructs "channels" --weak
+  python3 pick-snippet.py update --lang go --constructs "chan" --weak
 
   # Show session summary
   python3 pick-snippet.py summary --lang go
@@ -30,6 +30,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 from datetime import date
 
@@ -39,14 +40,17 @@ from datetime import date
 # ---------------------------------------------------------------------------
 dry_run: bool = False
 
+# Maximum number of changed lines in a commit for it to be considered a
+# "focused" commit worth picking a snippet from.
+_MAX_COMMIT_CHANGED_LINES = 300
+
 # ---------------------------------------------------------------------------
 # Progress file location
+# Can be overridden via PICK_SNIPPET_PROGRESS_DIR env var (useful in tests).
 # ---------------------------------------------------------------------------
-PROGRESS_DIR = pathlib.Path.home() / ".claude" / "code-learner"
-
-
-def _progress_path(lang: str) -> pathlib.Path:
-    return PROGRESS_DIR / f"{lang}.json"
+PROGRESS_DIR = pathlib.Path(
+    os.environ.get("PICK_SNIPPET_PROGRESS_DIR", "")
+) if os.environ.get("PICK_SNIPPET_PROGRESS_DIR") else pathlib.Path.home() / ".claude" / "code-learner"
 
 
 def _default_progress(lang: str) -> dict:
@@ -66,7 +70,7 @@ def _default_progress(lang: str) -> dict:
 
 def load_progress(lang: str) -> dict:
     """Read ~/.claude/code-learner/<lang>.json; return defaults if missing."""
-    path = _progress_path(lang)
+    path = PROGRESS_DIR / f"{lang}.json"
     if not path.exists():
         return _default_progress(lang)
     try:
@@ -86,7 +90,7 @@ def save_progress(lang: str, data: dict, dry_run: bool) -> None:
 
     If dry_run=True, prints what would be written and skips the actual write.
     """
-    path = _progress_path(lang)
+    path = PROGRESS_DIR / f"{lang}.json"
     payload = json.dumps(data, indent=2)
     if dry_run:
         print(f"[dry-run] would write {path}:")
@@ -142,8 +146,16 @@ def detect_constructs_python(source: str, filepath: str) -> list:
     return results
 
 
-# Go keyword patterns to detect in function/method bodies
-_GO_KEYWORDS = ["defer", "go", "chan", "select", "interface"]
+# Go keyword patterns to detect in function/method bodies.
+# Each entry is (construct_name, compiled_pattern).
+# "goroutine" uses r'\bgo\s+func\b' to avoid matching import paths like "go.uber.org/...".
+# "interface" is intentionally absent here — it is already captured by _RE_GO_TYPE.
+_GO_KEYWORDS = [
+    ("defer", re.compile(r'\bdefer\b')),
+    ("goroutine", re.compile(r'\bgo\s+func\b')),
+    ("chan", re.compile(r'\bchan\b')),
+    ("select", re.compile(r'\bselect\b')),
+]
 
 # Pattern: top-level function  func FuncName(
 _RE_GO_FUNC = re.compile(r'^func\s+(\w+)\s*\(', re.MULTILINE)
@@ -158,11 +170,20 @@ def _find_go_func_end(lines: list, start_idx: int) -> int:
 
     Returns the 1-based line number of the closing brace, or the last line if
     the closing brace is not found.
+
+    Only terminates after at least one opening brace has been seen, so that
+    multi-line parameter lists (where the declaration line has no '{') are
+    handled correctly.
     """
     depth = 0
+    brace_seen = False
     for i in range(start_idx, len(lines)):
-        depth += lines[i].count("{") - lines[i].count("}")
-        if i >= start_idx and depth <= 0:
+        opens = lines[i].count("{")
+        closes = lines[i].count("}")
+        depth += opens - closes
+        if opens > 0:
+            brace_seen = True
+        if brace_seen and depth <= 0:
             return i + 1  # 1-based
     return len(lines)
 
@@ -227,22 +248,17 @@ def detect_constructs_go(source: str, filepath: str) -> list:
         })
 
     # Keyword constructs detected anywhere in the source
-    seen_keywords: set = set()
-    for kw in _GO_KEYWORDS:
-        pattern = re.compile(r'\b' + kw + r'\b')
-        if pattern.search(source):
-            if kw not in seen_keywords:
-                seen_keywords.add(kw)
-                # Find first occurrence for line reference
-                m = pattern.search(source)
-                line_start = _line_of(m.start())
-                results.append({
-                    "name": kw,
-                    "kind": "keyword",
-                    "signature": kw,
-                    "line_start": line_start,
-                    "line_end": line_start,
-                })
+    for kw_name, kw_pattern in _GO_KEYWORDS:
+        m = kw_pattern.search(source)
+        if m:
+            line_start = _line_of(m.start())
+            results.append({
+                "name": kw_name,
+                "kind": "keyword",
+                "signature": m.group(0),
+                "line_start": line_start,
+                "line_end": line_start,
+            })
 
     return results
 
@@ -277,6 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Path to the repository root to inspect.",
     )
+    detect_parser.set_defaults(func=cmd_detect)
 
     # --- pick ---
     pick_parser = subparsers.add_parser(
@@ -287,6 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Language: 'go' or 'python'.")
     pick_parser.add_argument("--repo", required=True, metavar="PATH",
                              help="Path to the repository root.")
+    pick_parser.set_defaults(func=cmd_pick)
 
     # --- update ---
     update_parser = subparsers.add_parser(
@@ -306,6 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Also record constructs as weak spots.",
     )
+    update_parser.set_defaults(func=cmd_update)
 
     # --- summary ---
     summary_parser = subparsers.add_parser(
@@ -313,12 +332,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print human-readable session stats.",
     )
     summary_parser.add_argument("--lang", required=True, metavar="LANG")
+    summary_parser.set_defaults(func=cmd_summary)
 
     return parser
 
 
 # ---------------------------------------------------------------------------
-# Subcommand stubs (to be filled in by later tasks)
+# Subcommand implementations
 # ---------------------------------------------------------------------------
 
 def cmd_detect(args: argparse.Namespace) -> None:
@@ -341,7 +361,8 @@ def cmd_detect(args: argparse.Namespace) -> None:
         print(json.dumps({"error": "no supported source files found (*.go, *.py)"}))
         return
 
-    if abs(go_count - py_count) < 2:
+    # Ambiguous only when BOTH languages have files and the difference is small
+    if go_count > 0 and py_count > 0 and abs(go_count - py_count) < 2:
         print(json.dumps({"error": f"ambiguous: go={go_count} python={py_count}"}))
         return
 
@@ -353,13 +374,11 @@ def cmd_detect(args: argparse.Namespace) -> None:
 
 def _run_git(cmd: list, cwd: str) -> tuple:
     """Run a git command; return (stdout, returncode)."""
-    import subprocess
     try:
         result = subprocess.run(
             cmd,
             cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
         )
         return result.stdout, result.returncode
@@ -458,22 +477,19 @@ def _strip_line_fields(constructs: list) -> list:
     ]
 
 
-def _detect_constructs(source: str, filepath: str, lang: str) -> list:
-    """Dispatch to language-specific construct detector."""
-    if lang == "python":
-        return detect_constructs_python(source, filepath)
-    elif lang == "go":
-        return detect_constructs_go(source, filepath)
-    return []
+_DETECTORS = {
+    "python": detect_constructs_python,
+    "go": detect_constructs_go,
+}
 
 
-def _git_strategy(repo: str, lang: str) -> list:
+def _git_strategy(repo: pathlib.Path, lang: str) -> list:
     """Attempt git strategy; return list of candidate snippet dicts (with constructs).
 
     Each candidate: {file, lines, code, constructs[], _all_constructs (internal)}
     Returns empty list if git strategy not applicable.
     """
-    shas_out, rc = _run_git(["git", "log", "--format=%H", "-n", "20"], cwd=repo)
+    shas_out, rc = _run_git(["git", "log", "--format=%H", "-n", "20"], cwd=str(repo))
     if rc != 0:
         return []
     shas = [s.strip() for s in shas_out.splitlines() if s.strip()]
@@ -481,36 +497,35 @@ def _git_strategy(repo: str, lang: str) -> list:
         return []
 
     candidates = []
-    ext = ".py" if lang == "python" else f".{lang}"
 
     for sha in shas:
         # Get numstat for this commit
-        numstat_out, rc = _run_git(["git", "show", "--numstat", sha], cwd=repo)
+        numstat_out, rc = _run_git(["git", "show", "--numstat", sha], cwd=str(repo))
         if rc != 0:
             continue
         file_entries = _parse_numstat(numstat_out, lang)
         if not file_entries:
             continue
-        # Skip commit if any file has >300 changed lines
+        # Skip commit if any file has too many changed lines
         skip = False
         for added, deleted, _ in file_entries:
-            if added + deleted > 300:
+            if added + deleted > _MAX_COMMIT_CHANGED_LINES:
                 skip = True
                 break
         if skip:
             continue
 
         # Get the full diff for hunk line numbers
-        diff_out, rc = _run_git(["git", "show", sha], cwd=repo)
+        diff_out, rc = _run_git(["git", "show", sha], cwd=str(repo))
         if rc != 0:
             continue
 
         for added, deleted, fname in file_entries:
             # Get full file content at this revision
-            content_out, rc = _run_git(["git", "show", f"{sha}:{fname}"], cwd=repo)
+            content_out, rc = _run_git(["git", "show", f"{sha}:{fname}"], cwd=str(repo))
             if rc != 0:
                 continue
-            constructs = _detect_constructs(content_out, fname, lang)
+            constructs = _DETECTORS.get(lang, lambda s, f: [])(content_out, fname)
             if not constructs:
                 continue
             # Extract hunk line numbers for this file from the diff
@@ -519,7 +534,13 @@ def _git_strategy(repo: str, lang: str) -> list:
             in_section = False
             for line in diff_out.splitlines():
                 if line.startswith("diff --git"):
-                    in_section = fname in line
+                    # Parse "diff --git a/PATH b/PATH" and match full path exactly
+                    parts = line.split()
+                    # parts[2] is "a/PATH", parts[3] is "b/PATH"
+                    in_section = (
+                        len(parts) >= 4
+                        and (parts[2] == f"a/{fname}" or parts[3] == f"b/{fname}")
+                    )
                 if in_section:
                     file_diff_section += line + "\n"
             hunks = _parse_diff_hunks(file_diff_section)
@@ -536,12 +557,12 @@ def _git_strategy(repo: str, lang: str) -> list:
     return candidates
 
 
-def _fallback_strategy(repo: str, lang: str) -> list:
+def _fallback_strategy(repo: pathlib.Path, lang: str) -> list:
     """Fallback: glob all .<lang> files and collect all construct entries.
 
     Returns list of candidate snippet dicts.
     """
-    repo_path = pathlib.Path(repo)
+    repo_path = repo
     ext = "*.py" if lang == "python" else f"*.{lang}"
     candidates = []
     for fpath in repo_path.rglob(ext):
@@ -549,19 +570,26 @@ def _fallback_strategy(repo: str, lang: str) -> list:
             source = fpath.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        constructs = _detect_constructs(source, str(fpath.relative_to(repo_path)), lang)
+        try:
+            rel_path = str(fpath.relative_to(repo_path))
+        except ValueError:
+            # Symlink points outside repo — use the absolute path as fallback
+            rel_path = str(fpath)
+        constructs = _DETECTORS.get(lang, lambda s, f: [])(source, rel_path)
         for c in constructs:
-            snippet = _snippet_from_construct(c, source, str(fpath.relative_to(repo_path)))
+            snippet = _snippet_from_construct(c, source, rel_path)
             snippet["_all_constructs"] = constructs
             snippet["_anchor_construct"] = c
             candidates.append(snippet)
     return candidates
 
 
-def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
+def _pick_snippet(repo: pathlib.Path, lang: str, progress: dict, force_fallback: bool = False) -> tuple:
     """Core snippet selection logic: git strategy → fallback → filter → pick.
 
-    Returns the output snippet dict {file, lines, code, constructs[]}.
+    Returns (snippet_dict, reset_happened) where snippet_dict is
+    {file, lines, code, constructs[]} and reset_happened is True only when
+    seen_constructs was explicitly cleared due to all constructs being seen.
     Raises RuntimeError if no snippets can be found.
     """
     import random
@@ -569,13 +597,9 @@ def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
     seen = list(progress.get("seen_constructs", []))
     weak_spots = list(progress.get("weak_spots", []))
 
-    def _get_candidates():
-        cands = _git_strategy(repo, lang)
-        if not cands:
-            cands = _fallback_strategy(repo, lang)
-        return cands
-
-    candidates = _get_candidates()
+    candidates = _git_strategy(repo, lang) if not force_fallback else []
+    if not candidates:
+        candidates = _fallback_strategy(repo, lang)
     if not candidates:
         raise RuntimeError(f"No source files or constructs found for lang={lang} in {repo}")
 
@@ -585,6 +609,8 @@ def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
 
     seen_set = set(seen)
     filtered = _unseen(candidates, seen_set)
+
+    reset_happened = False
 
     if not filtered:
         # All constructs seen — try weak-spot reinforcement first
@@ -598,11 +624,13 @@ def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
                 filtered = weak_candidates
             else:
                 # No weak-spot match — clear seen and restart
-                seen_set = set()
+                progress["seen_constructs"] = []
+                reset_happened = True
                 filtered = candidates
         else:
             # No weak spots — clear seen and restart
-            seen_set = set()
+            progress["seen_constructs"] = []
+            reset_happened = True
             filtered = candidates
 
     chosen = random.choice(filtered)
@@ -615,53 +643,38 @@ def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
         "lines": chosen["lines"],
         "code": chosen["code"],
         "constructs": output_constructs,
-    }
+    }, reset_happened
 
 
 def cmd_pick(args: argparse.Namespace) -> None:
     """Pick a code snippet for --lang from --repo."""
-    repo = str(pathlib.Path(args.repo).resolve())
+    repo: pathlib.Path = pathlib.Path(args.repo).resolve()
     lang = args.lang.lower()
 
     if lang not in ("python", "go"):
         print(json.dumps({"error": f"unsupported language: {lang}; use 'python' or 'go'"}))
         return
 
-    if dry_run:
-        # In test mode, skip git (which requires a real git repo with history)
-        # and go straight to fallback so tests work on fixture dirs
-        progress = _default_progress(lang)
-    else:
-        progress = load_progress(lang)
+    progress = _default_progress(lang) if dry_run else load_progress(lang)
 
     try:
-        if dry_run:
-            # Use fallback directly in test/dry-run mode
-            import random
-            candidates = _fallback_strategy(repo, lang)
-            if not candidates:
-                print(json.dumps({"error": f"no source files found for lang={lang} in {repo}"}))
-                return
-            chosen = random.choice(candidates)
-            output_constructs = _strip_line_fields(chosen["_all_constructs"])
-            result = {
-                "file": chosen["file"],
-                "lines": chosen["lines"],
-                "code": chosen["code"],
-                "constructs": output_constructs,
-            }
-        else:
-            result = _pick_snippet(repo, lang, progress)
+        # In dry-run mode, force_fallback=True skips git so tests work on fixture dirs.
+        result, reset_happened = _pick_snippet(repo, lang, progress, force_fallback=dry_run)
     except RuntimeError as exc:
         print(json.dumps({"error": str(exc)}))
         return
+
+    # Only persist a reset when _pick_snippet explicitly cleared seen_constructs.
+    # This avoids spurious writes on first-ever pick where seen_constructs is also [].
+    if not dry_run and reset_happened:
+        save_progress(lang, progress, dry_run=False)
 
     print(json.dumps(result, indent=2))
 
 
 def cmd_update(args: argparse.Namespace) -> None:
     """Update progress: record seen constructs, optionally flag weak spots."""
-    progress = load_progress(args.lang)
+    progress = _default_progress(args.lang) if dry_run else load_progress(args.lang)
     new_constructs = [c.strip() for c in args.constructs.split(",") if c.strip()]
 
     # Dedup-append to seen_constructs
@@ -687,7 +700,7 @@ def cmd_update(args: argparse.Namespace) -> None:
 
 def cmd_summary(args: argparse.Namespace) -> None:
     """Print human-readable session summary for --lang."""
-    progress = load_progress(args.lang)
+    progress = _default_progress(args.lang) if dry_run else load_progress(args.lang)
     print(f"Language     : {progress['language']}")
     print(f"Level        : {progress['level']}")
     print(f"Snippets seen: {progress['snippet_count']}")
@@ -701,13 +714,6 @@ def cmd_summary(args: argparse.Namespace) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
-SUBCOMMAND_MAP = {
-    "detect": cmd_detect,
-    "pick": cmd_pick,
-    "update": cmd_update,
-    "summary": cmd_summary,
-}
-
 
 def main() -> None:
     global dry_run
@@ -716,13 +722,7 @@ def main() -> None:
     args = parser.parse_args()
 
     dry_run = args.test
-
-    handler = SUBCOMMAND_MAP.get(args.subcommand)
-    if handler is None:
-        parser.print_help()
-        sys.exit(1)
-
-    handler(args)
+    args.func(args)
 
 
 if __name__ == "__main__":

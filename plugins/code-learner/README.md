@@ -74,9 +74,44 @@ rm ~/.claude/code-learner/go.json
 
 The next session will start fresh with an empty construct history.
 
+## Dry-run / test mode
+
+Pass `--test` to any subcommand to skip all filesystem writes. This is safe for CI and for
+exploring the script's behaviour without affecting real progress files:
+
+```bash
+python3 pick-snippet.py --test pick --lang python --repo .
+python3 pick-snippet.py --test update --lang go --constructs "defer,goroutine"
+python3 pick-snippet.py --test summary --lang go
+```
+
+## --repo flag
+
+All subcommands that touch files accept `--repo <path>` (default: current directory). The
+SKILL.md passes `--repo .` by default so the skill always operates on the user's current repo.
+
+## Language auto-detection
+
+`detect` returns an unambiguous language only when the file-count difference between Go and
+Python is **≥ 2** AND only one language is present (or there is a clear majority). If both
+languages have files and the difference is fewer than 2, the output is:
+
+```json
+{"error": "ambiguous: go=3 python=4"}
+```
+
+In that case the skill prompts the user to choose manually.
+
 ## Supported Languages
 
-| Language | Detection method |
-|----------|-----------------|
-| Go       | regex           |
-| Python   | AST (`ast` module) |
+| Language | Detection method | Notes                                         |
+|----------|-----------------|-----------------------------------------------|
+| Go       | regex           | Known gap: generics and embedded structs not detected |
+| Python   | AST (`ast` module) | Accurate for FunctionDef, AsyncFunctionDef, ClassDef |
+
+JS/TS and Rust are not supported in v1.
+
+## snippet_count
+
+`snippet_count` increments by 1 on every `update` call. It tracks how many snippets you have
+been shown in total for that language across all sessions.

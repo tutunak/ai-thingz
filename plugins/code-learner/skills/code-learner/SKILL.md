@@ -26,7 +26,7 @@ If the user passed an argument (e.g. `/code-learner go`), use that as `<lang>` a
 Otherwise, first try auto-detection:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py detect --repo .
+${CLAUDE_PLUGIN_ROOT}/skills/code-learner/scripts/pick-snippet.py detect --repo .
 ```
 
 Parse the JSON result:
@@ -82,7 +82,7 @@ Repeat the following steps for each snippet until the user says "done".
 Run:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py pick --lang <lang> --repo .
+${CLAUDE_PLUGIN_ROOT}/skills/code-learner/scripts/pick-snippet.py pick --lang <lang> --repo .
 ```
 
 Parse the returned JSON:
@@ -141,9 +141,11 @@ If the user indicates they are unfamiliar, unsure, or says they don't know for a
 2. Explain the construct with a **minimal standalone inline code example** that illustrates the concept clearly.
 3. Search for other usages in the repo:
    ```bash
-   # Run Grep for the construct name across relevant source files
+   # Run Grep for the construct signature across relevant source files
    ```
-   Use the Grep tool to find `<name>` in `*.go` or `*.py` files (depending on `<lang>`). Show up to 3 results with `file:line` references.
+   Use the Grep tool to search in `*.go` or `*.py` files (depending on `<lang>`). Show up to 3 results with `file:line` references.
+
+   **Important**: Always grep using `constructs[].signature`, NOT `constructs[].name`. For keyword constructs the name is a label (e.g. `goroutine`) while the signature is the actual source pattern (e.g. `go func`). Grepping for `goroutine` would match only comments; grepping for `go func` finds real usages.
 4. Provide a documentation URL and fallback search query:
    - Go: `https://pkg.go.dev` — search query: `"<name> site:pkg.go.dev"`
    - Python: `https://docs.python.org` — search query: `"<name> site:docs.python.org"`
@@ -168,12 +170,12 @@ Tailor the question to the specific construct and the `<focus>` the user selecte
 
 If the user struggled (went through struggle handling for any construct):
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py update --lang <lang> --constructs "<comma,separated,names>" --weak
+${CLAUDE_PLUGIN_ROOT}/skills/code-learner/scripts/pick-snippet.py update --lang <lang> --constructs "<comma,separated,names>" --weak
 ```
 
 Otherwise (no struggle):
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py update --lang <lang> --constructs "<comma,separated,names>"
+${CLAUDE_PLUGIN_ROOT}/skills/code-learner/scripts/pick-snippet.py update --lang <lang> --constructs "<comma,separated,names>"
 ```
 
 `<comma,separated,names>` is the `name` field of every construct in the snippet's `constructs` array joined by commas.
@@ -192,7 +194,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py update --lang <lang> --constructs 
 When the user is done, run:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py summary --lang <lang>
+${CLAUDE_PLUGIN_ROOT}/skills/code-learner/scripts/pick-snippet.py summary --lang <lang>
 ```
 
 Display the output verbatim. Then close the session with a brief encouraging note about the constructs covered and any weak spots to revisit.
