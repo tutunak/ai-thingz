@@ -1,0 +1,9 @@
+{
+  "name": "code-learner",
+  "version": "1.0.0",
+  "description": "Interactive Claude Code skill that teaches programming by drilling code from the user's own repo",
+  "author": "tutunak",
+  "homepage": "",
+  "repository": "",
+  "license": "MIT"
+}
