@@ -199,11 +199,11 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Modify: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] implement `detect` subcommand: glob `*.go` and `*.py` under `--repo`, count files per language, return dominant
-- [ ] output JSON: `{"language": "go"}` or `{"error": "ambiguous: go=3 python=4"}` if difference <2
-- [ ] write tests: run `python3 pick-snippet.py --test detect --repo tests/fixtures/go-repo` → `{"language": "go"}`
-- [ ] create minimal fixture: `tests/fixtures/go-repo/main.go` (3 lines, valid Go function)
-- [ ] run tests — must pass before task 2e
+- [x] implement `detect` subcommand: glob `*.go` and `*.py` under `--repo`, count files per language, return dominant
+- [x] output JSON: `{"language": "go"}` or `{"error": "ambiguous: go=3 python=4"}` if difference <2
+- [x] write tests: run `python3 pick-snippet.py --test detect --repo tests/fixtures/go-repo` → `{"language": "go"}`
+- [x] create minimal fixture: `tests/fixtures/go-repo/main.go` (3 lines, valid Go function)
+- [x] run tests — must pass before task 2e
 
 ---
 

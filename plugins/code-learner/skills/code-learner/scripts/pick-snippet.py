@@ -322,8 +322,33 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 def cmd_detect(args: argparse.Namespace) -> None:
-    """Detect dominant programming language in --repo."""
-    print(json.dumps({"error": "not implemented"}))
+    """Detect dominant programming language in --repo.
+
+    Globs *.go and *.py under the repo path, counts files per language,
+    returns the dominant language if the difference is >= 2.
+
+    Output: {"language": "go"} or {"error": "ambiguous: go=3 python=4"}
+    """
+    repo = pathlib.Path(args.repo).resolve()
+
+    go_files = list(repo.rglob("*.go"))
+    py_files = list(repo.rglob("*.py"))
+
+    go_count = len(go_files)
+    py_count = len(py_files)
+
+    if go_count == 0 and py_count == 0:
+        print(json.dumps({"error": "no supported source files found (*.go, *.py)"}))
+        return
+
+    if abs(go_count - py_count) < 2:
+        print(json.dumps({"error": f"ambiguous: go={go_count} python={py_count}"}))
+        return
+
+    if go_count > py_count:
+        print(json.dumps({"language": "go"}))
+    else:
+        print(json.dumps({"language": "python"}))
 
 
 def cmd_pick(args: argparse.Namespace) -> None:
