@@ -150,13 +150,13 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Create: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] add shebang `#!/usr/bin/env python3` and module docstring with full usage examples for all subcommands
-- [ ] implement `argparse` top-level parser with `--test` flag (dry-run mode)
-- [ ] add subcommand parsers: `detect`, `pick`, `update`, `summary` (stubs that print "not implemented" for now)
-- [ ] define `dry_run: bool` as a module-level flag set from `--test`, passed into every function that touches filesystem
-- [ ] write tests: run `python3 pick-snippet.py --test detect --repo .` → exits 0, prints stub or JSON without writing files
-- [ ] write tests: run `python3 pick-snippet.py --help` → exits 0
-- [ ] run `python3 -m py_compile` — must pass before task 2b
+- [x] add shebang `#!/usr/bin/env python3` and module docstring with full usage examples for all subcommands
+- [x] implement `argparse` top-level parser with `--test` flag (dry-run mode)
+- [x] add subcommand parsers: `detect`, `pick`, `update`, `summary` (stubs that print "not implemented" for now)
+- [x] define `dry_run: bool` as a module-level flag set from `--test`, passed into every function that touches filesystem
+- [x] write tests: run `python3 pick-snippet.py --test detect --repo .` → exits 0, prints stub or JSON without writing files
+- [x] write tests: run `python3 pick-snippet.py --help` → exits 0
+- [x] run `python3 -m py_compile` — must pass before task 2b
 
 ---
 
