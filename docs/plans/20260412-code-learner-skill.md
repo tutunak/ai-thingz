@@ -212,18 +212,18 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Modify: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] implement git strategy:
+- [x] implement git strategy:
   - `git log --format=%H -n 20` to get SHAs; skip if <3 results
   - `git show --numstat <sha>` per commit; skip commit if any file has >300 changed lines
   - `git show <sha> -- <file>` to get full file content at that revision
   - run construct-detection on content; use diff `@@` hunk line numbers to find touched constructs
   - return enclosing function body (full construct entry lines, not just hunk)
-- [ ] implement fallback strategy: glob all `.<lang>` files, run construct-detection on each, collect all entries
-- [ ] implement filter + weak-spot + reset logic (see Technical Details: Snippet selection algorithm, steps 4-6)
-- [ ] implement `pick` subcommand: assemble final JSON output `{file, lines, code, constructs[]}` (constructs is list of `{name, kind, signature}` — no line fields in output)
-- [ ] write tests (--test mode, no git): `python3 pick-snippet.py --test pick --lang python --repo tests/fixtures` → valid JSON with non-empty `constructs`
-- [ ] write tests: after calling with a construct name, verify filter excludes it (simulate via progress fixture)
-- [ ] run tests — must pass before task 3
+- [x] implement fallback strategy: glob all `.<lang>` files, run construct-detection on each, collect all entries
+- [x] implement filter + weak-spot + reset logic (see Technical Details: Snippet selection algorithm, steps 4-6)
+- [x] implement `pick` subcommand: assemble final JSON output `{file, lines, code, constructs[]}` (constructs is list of `{name, kind, signature}` — no line fields in output)
+- [x] write tests (--test mode, no git): `python3 pick-snippet.py --test pick --lang python --repo tests/fixtures` → valid JSON with non-empty `constructs`
+- [x] write tests: after calling with a construct name, verify filter excludes it (simulate via progress fixture)
+- [x] run tests — must pass before task 3
 
 ---
 

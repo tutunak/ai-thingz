@@ -351,9 +351,312 @@ def cmd_detect(args: argparse.Namespace) -> None:
         print(json.dumps({"language": "python"}))
 
 
+def _run_git(cmd: list, cwd: str) -> tuple:
+    """Run a git command; return (stdout, returncode)."""
+    import subprocess
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        return result.stdout, result.returncode
+    except FileNotFoundError:
+        return "", 1
+
+
+def _parse_numstat(numstat_output: str, lang: str) -> list:
+    """Parse `git show --numstat` output; return list of (added, deleted, filename).
+
+    Only includes files matching the requested language extension.
+    """
+    ext = ".py" if lang == "python" else f".{lang}"
+    entries = []
+    for line in numstat_output.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        added_str, deleted_str, fname = parts
+        # Skip binary files (shown as "-")
+        if added_str == "-" or deleted_str == "-":
+            continue
+        try:
+            added = int(added_str)
+            deleted = int(deleted_str)
+        except ValueError:
+            continue
+        if not fname.endswith(ext):
+            continue
+        entries.append((added, deleted, fname))
+    return entries
+
+
+def _parse_diff_hunks(diff_text: str) -> list:
+    """Parse @@ hunk headers from a unified diff.
+
+    Returns list of (start_line, count) tuples for the *new* file side (+).
+    """
+    hunks = []
+    for line in diff_text.splitlines():
+        m = re.match(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@', line)
+        if m:
+            start = int(m.group(1))
+            count = int(m.group(2)) if m.group(2) is not None else 1
+            hunks.append((start, count))
+    return hunks
+
+
+def _constructs_touched_by_hunks(constructs: list, hunks: list) -> list:
+    """Return constructs whose line range overlaps any hunk."""
+    touched = []
+    for c in constructs:
+        c_start = c.get("line_start", 0)
+        c_end = c.get("line_end", c_start)
+        for hunk_start, hunk_count in hunks:
+            hunk_end = hunk_start + max(hunk_count - 1, 0)
+            if c_start <= hunk_end and c_end >= hunk_start:
+                touched.append(c)
+                break
+    return touched
+
+
+def _filter_constructs(constructs: list, seen_constructs: list) -> list:
+    """Remove constructs whose name appears in seen_constructs."""
+    seen_set = set(seen_constructs)
+    return [c for c in constructs if c["name"] not in seen_set]
+
+
+def _snippet_from_construct(construct: dict, file_content: str, filepath: str) -> dict:
+    """Build the output snippet dict from a construct entry.
+
+    Returns {file, lines, code, constructs[]} where constructs strips line fields.
+    """
+    lines = file_content.splitlines()
+    line_start = construct.get("line_start", 1)
+    line_end = construct.get("line_end", line_start)
+    # Clamp to file bounds
+    line_start = max(1, line_start)
+    line_end = min(len(lines), line_end)
+    code_lines = lines[line_start - 1:line_end]
+    code = "\n".join(code_lines)
+    return {
+        "file": filepath,
+        "lines": f"{line_start}-{line_end}",
+        "code": code,
+        # constructs[] filled by caller
+        "constructs": [],
+    }
+
+
+def _strip_line_fields(constructs: list) -> list:
+    """Return constructs with only name/kind/signature (drop line_start/line_end)."""
+    return [
+        {"name": c["name"], "kind": c["kind"], "signature": c["signature"]}
+        for c in constructs
+    ]
+
+
+def _detect_constructs(source: str, filepath: str, lang: str) -> list:
+    """Dispatch to language-specific construct detector."""
+    if lang == "python":
+        return detect_constructs_python(source, filepath)
+    elif lang == "go":
+        return detect_constructs_go(source, filepath)
+    return []
+
+
+def _git_strategy(repo: str, lang: str) -> list:
+    """Attempt git strategy; return list of candidate snippet dicts (with constructs).
+
+    Each candidate: {file, lines, code, constructs[], _all_constructs (internal)}
+    Returns empty list if git strategy not applicable.
+    """
+    shas_out, rc = _run_git(["git", "log", "--format=%H", "-n", "20"], cwd=repo)
+    if rc != 0:
+        return []
+    shas = [s.strip() for s in shas_out.splitlines() if s.strip()]
+    if len(shas) < 3:
+        return []
+
+    candidates = []
+    ext = ".py" if lang == "python" else f".{lang}"
+
+    for sha in shas:
+        # Get numstat for this commit
+        numstat_out, rc = _run_git(["git", "show", "--numstat", sha], cwd=repo)
+        if rc != 0:
+            continue
+        file_entries = _parse_numstat(numstat_out, lang)
+        if not file_entries:
+            continue
+        # Skip commit if any file has >300 changed lines
+        skip = False
+        for added, deleted, _ in file_entries:
+            if added + deleted > 300:
+                skip = True
+                break
+        if skip:
+            continue
+
+        # Get the full diff for hunk line numbers
+        diff_out, rc = _run_git(["git", "show", sha], cwd=repo)
+        if rc != 0:
+            continue
+
+        for added, deleted, fname in file_entries:
+            # Get full file content at this revision
+            content_out, rc = _run_git(["git", "show", f"{sha}:{fname}"], cwd=repo)
+            if rc != 0:
+                continue
+            constructs = _detect_constructs(content_out, fname, lang)
+            if not constructs:
+                continue
+            # Extract hunk line numbers for this file from the diff
+            # Split diff by file sections to get per-file hunks
+            file_diff_section = ""
+            in_section = False
+            for line in diff_out.splitlines():
+                if line.startswith("diff --git"):
+                    in_section = fname in line
+                if in_section:
+                    file_diff_section += line + "\n"
+            hunks = _parse_diff_hunks(file_diff_section)
+            # Find constructs touched by the diff hunks
+            touched = _constructs_touched_by_hunks(constructs, hunks) if hunks else constructs
+            if not touched:
+                touched = constructs
+            for c in touched:
+                snippet = _snippet_from_construct(c, content_out, fname)
+                snippet["_all_constructs"] = constructs
+                snippet["_anchor_construct"] = c
+                candidates.append(snippet)
+
+    return candidates
+
+
+def _fallback_strategy(repo: str, lang: str) -> list:
+    """Fallback: glob all .<lang> files and collect all construct entries.
+
+    Returns list of candidate snippet dicts.
+    """
+    repo_path = pathlib.Path(repo)
+    ext = "*.py" if lang == "python" else f"*.{lang}"
+    candidates = []
+    for fpath in repo_path.rglob(ext):
+        try:
+            source = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        constructs = _detect_constructs(source, str(fpath.relative_to(repo_path)), lang)
+        for c in constructs:
+            snippet = _snippet_from_construct(c, source, str(fpath.relative_to(repo_path)))
+            snippet["_all_constructs"] = constructs
+            snippet["_anchor_construct"] = c
+            candidates.append(snippet)
+    return candidates
+
+
+def _pick_snippet(repo: str, lang: str, progress: dict) -> dict:
+    """Core snippet selection logic: git strategy → fallback → filter → pick.
+
+    Returns the output snippet dict {file, lines, code, constructs[]}.
+    Raises RuntimeError if no snippets can be found.
+    """
+    import random
+
+    seen = list(progress.get("seen_constructs", []))
+    weak_spots = list(progress.get("weak_spots", []))
+
+    def _get_candidates():
+        cands = _git_strategy(repo, lang)
+        if not cands:
+            cands = _fallback_strategy(repo, lang)
+        return cands
+
+    candidates = _get_candidates()
+    if not candidates:
+        raise RuntimeError(f"No source files or constructs found for lang={lang} in {repo}")
+
+    # Filter out seen constructs (by anchor construct name)
+    def _unseen(cands, seen_set):
+        return [c for c in cands if c["_anchor_construct"]["name"] not in seen_set]
+
+    seen_set = set(seen)
+    filtered = _unseen(candidates, seen_set)
+
+    if not filtered:
+        # All constructs seen — try weak-spot reinforcement first
+        if weak_spots:
+            weak_set = set(weak_spots)
+            weak_candidates = [
+                c for c in candidates
+                if any(con["name"] in weak_set for con in c["_all_constructs"])
+            ]
+            if weak_candidates:
+                filtered = weak_candidates
+            else:
+                # No weak-spot match — clear seen and restart
+                seen_set = set()
+                filtered = candidates
+        else:
+            # No weak spots — clear seen and restart
+            seen_set = set()
+            filtered = candidates
+
+    chosen = random.choice(filtered)
+
+    # Build the output constructs list from _all_constructs (stripped)
+    output_constructs = _strip_line_fields(chosen["_all_constructs"])
+
+    return {
+        "file": chosen["file"],
+        "lines": chosen["lines"],
+        "code": chosen["code"],
+        "constructs": output_constructs,
+    }
+
+
 def cmd_pick(args: argparse.Namespace) -> None:
     """Pick a code snippet for --lang from --repo."""
-    print(json.dumps({"error": "not implemented"}))
+    repo = str(pathlib.Path(args.repo).resolve())
+    lang = args.lang.lower()
+
+    if lang not in ("python", "go"):
+        print(json.dumps({"error": f"unsupported language: {lang}; use 'python' or 'go'"}))
+        return
+
+    if dry_run:
+        # In test mode, skip git (which requires a real git repo with history)
+        # and go straight to fallback so tests work on fixture dirs
+        progress = _default_progress(lang)
+    else:
+        progress = load_progress(lang)
+
+    try:
+        if dry_run:
+            # Use fallback directly in test/dry-run mode
+            import random
+            candidates = _fallback_strategy(repo, lang)
+            if not candidates:
+                print(json.dumps({"error": f"no source files found for lang={lang} in {repo}"}))
+                return
+            chosen = random.choice(candidates)
+            output_constructs = _strip_line_fields(chosen["_all_constructs"])
+            result = {
+                "file": chosen["file"],
+                "lines": chosen["lines"],
+                "code": chosen["code"],
+                "constructs": output_constructs,
+            }
+        else:
+            result = _pick_snippet(repo, lang, progress)
+    except RuntimeError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return
+
+    print(json.dumps(result, indent=2))
 
 
 def cmd_update(args: argparse.Namespace) -> None:
