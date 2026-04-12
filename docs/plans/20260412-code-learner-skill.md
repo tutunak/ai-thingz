@@ -286,9 +286,9 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Create: `plugins/code-learner/commands/code-learner.md`
 
-- [ ] create thin command file that invokes the skill (consistent with cc-thingz convention for `/`-prefix invocation)
-- [ ] verify command file follows cc-thingz `commands/*.md` format
-- [ ] run tests — must pass before task 6
+- [x] create thin command file that invokes the skill (consistent with cc-thingz convention for `/`-prefix invocation)
+- [x] verify command file follows cc-thingz `commands/*.md` format
+- [x] run tests — must pass before task 6
 
 ---
 
