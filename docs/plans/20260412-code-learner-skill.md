@@ -165,12 +165,12 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Modify: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] implement `load_progress(lang: str) -> dict` — reads `~/.claude/code-learner/<lang>.json`, returns defaults dict if file missing
+- [x] implement `load_progress(lang: str) -> dict` — reads `~/.claude/code-learner/<lang>.json`, returns defaults dict if file missing
   - defaults: `{"language": lang, "level": "mechanics", "seen_constructs": [], "weak_spots": [], "snippet_count": 0, "last_session": ""}`
-- [ ] implement `save_progress(lang: str, data: dict, dry_run: bool)` — writes JSON to `~/.claude/code-learner/<lang>.json`; if `dry_run=True`, prints what would be written and skips write
-- [ ] write tests: call `load_progress` on nonexistent lang in `--test` mode → returns defaults dict, no file created
-- [ ] write tests: call `save_progress` with `dry_run=True` → prints to stdout, no file at `~/.claude/code-learner/test-lang.json`
-- [ ] run tests — must pass before task 2c
+- [x] implement `save_progress(lang: str, data: dict, dry_run: bool)` — writes JSON to `~/.claude/code-learner/<lang>.json`; if `dry_run=True`, prints what would be written and skips write
+- [x] write tests: call `load_progress` on nonexistent lang in `--test` mode → returns defaults dict, no file created
+- [x] write tests: call `save_progress` with `dry_run=True` → prints to stdout, no file at `~/.claude/code-learner/test-lang.json`
+- [x] run tests — must pass before task 2c
 
 ---
 

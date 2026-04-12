@@ -27,13 +27,72 @@ Usage examples:
 import argparse
 import json
 import os
+import pathlib
 import sys
+from datetime import date
 
 # ---------------------------------------------------------------------------
 # Module-level dry_run flag — set once from --test, threaded into every
 # function that touches the filesystem.
 # ---------------------------------------------------------------------------
 dry_run: bool = False
+
+# ---------------------------------------------------------------------------
+# Progress file location
+# ---------------------------------------------------------------------------
+PROGRESS_DIR = pathlib.Path.home() / ".claude" / "code-learner"
+
+
+def _progress_path(lang: str) -> pathlib.Path:
+    return PROGRESS_DIR / f"{lang}.json"
+
+
+def _default_progress(lang: str) -> dict:
+    return {
+        "language": lang,
+        "level": "mechanics",
+        "seen_constructs": [],
+        "weak_spots": [],
+        "snippet_count": 0,
+        "last_session": "",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Progress I/O
+# ---------------------------------------------------------------------------
+
+def load_progress(lang: str) -> dict:
+    """Read ~/.claude/code-learner/<lang>.json; return defaults if missing."""
+    path = _progress_path(lang)
+    if not path.exists():
+        return _default_progress(lang)
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        # Ensure all expected keys are present (forward-compat with older files)
+        defaults = _default_progress(lang)
+        for key, val in defaults.items():
+            data.setdefault(key, val)
+        return data
+    except (json.JSONDecodeError, OSError):
+        return _default_progress(lang)
+
+
+def save_progress(lang: str, data: dict, dry_run: bool) -> None:
+    """Write progress dict to ~/.claude/code-learner/<lang>.json.
+
+    If dry_run=True, prints what would be written and skips the actual write.
+    """
+    path = _progress_path(lang)
+    payload = json.dumps(data, indent=2)
+    if dry_run:
+        print(f"[dry-run] would write {path}:")
+        print(payload)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        fh.write(payload + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -122,12 +181,40 @@ def cmd_pick(args: argparse.Namespace) -> None:
 
 def cmd_update(args: argparse.Namespace) -> None:
     """Update progress: record seen constructs, optionally flag weak spots."""
-    print(json.dumps({"error": "not implemented"}))
+    progress = load_progress(args.lang)
+    new_constructs = [c.strip() for c in args.constructs.split(",") if c.strip()]
+
+    # Dedup-append to seen_constructs
+    seen = progress["seen_constructs"]
+    for c in new_constructs:
+        if c not in seen:
+            seen.append(c)
+    progress["seen_constructs"] = seen
+
+    # Optionally add to weak_spots
+    if args.weak:
+        weak = progress["weak_spots"]
+        for c in new_constructs:
+            if c not in weak:
+                weak.append(c)
+        progress["weak_spots"] = weak
+
+    progress["snippet_count"] = progress.get("snippet_count", 0) + 1
+    progress["last_session"] = date.today().isoformat()
+
+    save_progress(args.lang, progress, dry_run)
 
 
 def cmd_summary(args: argparse.Namespace) -> None:
     """Print human-readable session summary for --lang."""
-    print("not implemented")
+    progress = load_progress(args.lang)
+    print(f"Language     : {progress['language']}")
+    print(f"Level        : {progress['level']}")
+    print(f"Snippets seen: {progress['snippet_count']}")
+    print(f"Constructs   : {len(progress['seen_constructs'])} covered"
+          f" — {progress['seen_constructs'] or '(none yet)'}")
+    print(f"Weak spots   : {progress['weak_spots'] or '(none)'}")
+    print(f"Last session : {progress['last_session'] or '(never)'}")
 
 
 # ---------------------------------------------------------------------------
