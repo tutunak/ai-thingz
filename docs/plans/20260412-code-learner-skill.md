@@ -252,32 +252,32 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Create: `plugins/code-learner/skills/code-learner/SKILL.md`
 
-- [ ] write frontmatter:
+- [x] write frontmatter:
   - `name: code-learner`
   - `description:` with trigger phrases: "code learner", "learn code", "drill code", "explain this code", "study code from repo"
   - `argument-hint: <language (optional)>`
   - `allowed-tools: Bash, Read, Glob, Grep, AskUserQuestion`
-- [ ] write **session start**: use `AskUserQuestion` for:
+- [x] write **session start**: use `AskUserQuestion` for:
   1. Language — options: auto-detect (default, runs `pick-snippet.py detect --repo .`), Go, Python, other
   2. Focus for today — options: Language mechanics, Design patterns, Mixed (escalate as session goes)
-- [ ] write **snippet loop** instructions:
+- [x] write **snippet loop** instructions:
   1. call `${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py pick --lang <lang> --repo .` via Bash, parse JSON
   2. display code block with `file:startLine-endLine` header
   3. ask open-ended: "Walk me through what this code does."
   4. internally use `constructs[].kind` + `constructs[].name` to build a checklist — check user answer against each item (keyword = explain what it does; function/class = explain purpose and behavior)
   5. for each missed construct: ask targeted follow-up citing `name` and `kind`
   6. always ask one Socratic follow-up even on full-credit answers ("why use `<name>` here instead of `<alternative>`?")
-- [ ] write **struggle handling** instructions: if user says unfamiliar / doesn't know:
+- [x] write **struggle handling** instructions: if user says unfamiliar / doesn't know:
   1. ask "what specifically is unfamiliar?" (single follow-up)
   2. explain the construct with a minimal standalone inline code example
   3. run `Grep` for the construct name in the repo and show up to 3 other usages with file:line
   4. provide a known documentation URL (Go: `pkg.go.dev`, Python: `docs.python.org`) and a fallback search query formatted as `"<construct> site:<domain>"`
   5. call `update` with `--weak` flag
-- [ ] write **after each snippet**: call `update` without `--weak` (unless struggled); ask "Next snippet, or done?"
-- [ ] write **session end** (`done`): call `summary --lang <lang>`, display output
-- [ ] verify SKILL.md YAML frontmatter is valid (no tabs, correct indentation)
-- [ ] verify all Bash calls use `${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py` (not hardcoded path)
-- [ ] run YAML lint check: `python3 -c "import yaml; yaml.safe_load(open('SKILL.md').read().split('---')[1])"` — must pass before task 5
+- [x] write **after each snippet**: call `update` without `--weak` (unless struggled); ask "Next snippet, or done?"
+- [x] write **session end** (`done`): call `summary --lang <lang>`, display output
+- [x] verify SKILL.md YAML frontmatter is valid (no tabs, correct indentation)
+- [x] verify all Bash calls use `${CLAUDE_PLUGIN_ROOT}/scripts/pick-snippet.py` (not hardcoded path)
+- [x] run YAML lint check: `python3 -c "import yaml; yaml.safe_load(open('SKILL.md').read().split('---')[1])"` — must pass before task 5
 
 ---
 
