@@ -232,18 +232,18 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Modify: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] implement `update` subcommand:
+- [x] implement `update` subcommand:
   - args: `--lang <lang>`, `--constructs "a,b,c"`, optional `--weak`
   - appends to `seen_constructs` (dedup); if `--weak`, also appends to `weak_spots` (dedup)
   - increments `snippet_count`; sets `last_session` to today's date
   - calls `save_progress` (respects `dry_run`)
-- [ ] implement `summary` subcommand:
+- [x] implement `summary` subcommand:
   - args: `--lang <lang>`
   - prints human-readable stats: snippets seen, constructs covered (count), weak spots (list), last session date
-- [ ] write tests: `python3 pick-snippet.py --test update --lang go --constructs "defer,goroutine"` → prints would-write JSON, no file written
-- [ ] write tests: `python3 pick-snippet.py --test update --lang go --constructs "channels" --weak` → output includes "channels" in both seen and weak lists
-- [ ] write tests: `python3 pick-snippet.py --test summary --lang go` → prints stats (using fixture progress file)
-- [ ] run tests — must pass before task 4
+- [x] write tests: `python3 pick-snippet.py --test update --lang go --constructs "defer,goroutine"` → prints would-write JSON, no file written
+- [x] write tests: `python3 pick-snippet.py --test update --lang go --constructs "channels" --weak` → output includes "channels" in both seen and weak lists
+- [x] write tests: `python3 pick-snippet.py --test summary --lang go` → prints stats (using fixture progress file)
+- [x] run tests — must pass before task 4
 
 ---
 

@@ -1,0 +1,8 @@
+{
+  "language": "go",
+  "level": "mechanics",
+  "seen_constructs": ["defer", "goroutine", "chan"],
+  "weak_spots": ["channels"],
+  "snippet_count": 5,
+  "last_session": "2026-04-10"
+}
