@@ -25,9 +25,11 @@ Usage examples:
 """
 
 import argparse
+import ast
 import json
 import os
 import pathlib
+import re
 import sys
 from datetime import date
 
@@ -93,6 +95,156 @@ def save_progress(lang: str, data: dict, dry_run: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:
         fh.write(payload + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Construct detection
+# ---------------------------------------------------------------------------
+
+def detect_constructs_python(source: str, filepath: str) -> list:
+    """Detect top-level constructs in Python source using ast.parse().
+
+    Returns a list of dicts:
+      {"name": str, "kind": "function"|"async_function"|"class",
+       "signature": str, "line_start": int, "line_end": int}
+    """
+    try:
+        tree = ast.parse(source, filename=filepath)
+    except SyntaxError:
+        return []
+
+    results = []
+    lines = source.splitlines()
+
+    for node in ast.iter_child_nodes(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(node, ast.AsyncFunctionDef):
+                kind = "async_function"
+            elif isinstance(node, ast.FunctionDef):
+                kind = "function"
+            else:
+                kind = "class"
+
+            line_start = node.lineno
+            line_end = node.end_lineno if hasattr(node, "end_lineno") else node.lineno
+
+            # Build a signature from the source line
+            sig_line = lines[line_start - 1].strip() if line_start <= len(lines) else ""
+
+            results.append({
+                "name": node.name,
+                "kind": kind,
+                "signature": sig_line,
+                "line_start": line_start,
+                "line_end": line_end,
+            })
+
+    return results
+
+
+# Go keyword patterns to detect in function/method bodies
+_GO_KEYWORDS = ["defer", "go", "chan", "select", "interface"]
+
+# Pattern: top-level function  func FuncName(
+_RE_GO_FUNC = re.compile(r'^func\s+(\w+)\s*\(', re.MULTILINE)
+# Pattern: method receiver  func (recv Type) MethodName(
+_RE_GO_METHOD = re.compile(r'^func\s+\([^)]+\)\s*(\w+)\s*\(', re.MULTILINE)
+# Pattern: top-level type declaration  type Name struct|interface
+_RE_GO_TYPE = re.compile(r'^type\s+(\w+)\s+(struct|interface)', re.MULTILINE)
+
+
+def _find_go_func_end(lines: list, start_idx: int) -> int:
+    """Find the closing brace of a Go function starting at start_idx (0-based).
+
+    Returns the 1-based line number of the closing brace, or the last line if
+    the closing brace is not found.
+    """
+    depth = 0
+    for i in range(start_idx, len(lines)):
+        depth += lines[i].count("{") - lines[i].count("}")
+        if i >= start_idx and depth <= 0:
+            return i + 1  # 1-based
+    return len(lines)
+
+
+def detect_constructs_go(source: str, filepath: str) -> list:
+    """Detect constructs in Go source via regex.
+
+    Returns a list of dicts:
+      {"name": str, "kind": "function"|"method"|"type"|"keyword",
+       "signature": str, "line_start": int, "line_end": int}
+
+    Known limitations: generics and embedded structs not handled.
+    """
+    results = []
+    lines = source.splitlines()
+
+    def _line_of(pos: int) -> int:
+        """Return 1-based line number for a character position in source."""
+        return source[:pos].count("\n") + 1
+
+    # Top-level functions
+    for m in _RE_GO_FUNC.finditer(source):
+        name = m.group(1)
+        line_start = _line_of(m.start())
+        line_end = _find_go_func_end(lines, line_start - 1)
+        sig_line = lines[line_start - 1].rstrip()
+        results.append({
+            "name": name,
+            "kind": "function",
+            "signature": sig_line,
+            "line_start": line_start,
+            "line_end": line_end,
+        })
+
+    # Method receivers
+    for m in _RE_GO_METHOD.finditer(source):
+        name = m.group(1)
+        line_start = _line_of(m.start())
+        line_end = _find_go_func_end(lines, line_start - 1)
+        sig_line = lines[line_start - 1].rstrip()
+        results.append({
+            "name": name,
+            "kind": "method",
+            "signature": sig_line,
+            "line_start": line_start,
+            "line_end": line_end,
+        })
+
+    # Top-level type declarations
+    for m in _RE_GO_TYPE.finditer(source):
+        name = m.group(1)
+        line_start = _line_of(m.start())
+        # Find the closing brace for struct/interface body
+        line_end = _find_go_func_end(lines, line_start - 1)
+        sig_line = lines[line_start - 1].rstrip()
+        results.append({
+            "name": name,
+            "kind": "type",
+            "signature": sig_line,
+            "line_start": line_start,
+            "line_end": line_end,
+        })
+
+    # Keyword constructs detected anywhere in the source
+    seen_keywords: set = set()
+    for kw in _GO_KEYWORDS:
+        pattern = re.compile(r'\b' + kw + r'\b')
+        if pattern.search(source):
+            if kw not in seen_keywords:
+                seen_keywords.add(kw)
+                # Find first occurrence for line reference
+                m = pattern.search(source)
+                line_start = _line_of(m.start())
+                results.append({
+                    "name": kw,
+                    "kind": "keyword",
+                    "signature": kw,
+                    "line_start": line_start,
+                    "line_end": line_start,
+                })
+
+    return results
 
 
 # ---------------------------------------------------------------------------

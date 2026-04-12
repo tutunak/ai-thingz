@@ -179,18 +179,18 @@ No `skills` field — skills are auto-discovered from `skills/*/SKILL.md`.
 **Files:**
 - Modify: `plugins/code-learner/skills/code-learner/scripts/pick-snippet.py`
 
-- [ ] implement `detect_constructs_python(source: str, filepath: str) -> list[dict]` using `ast.parse()`
+- [x] implement `detect_constructs_python(source: str, filepath: str) -> list[dict]` using `ast.parse()`
   - collect `FunctionDef`, `AsyncFunctionDef`, `ClassDef` at module level
   - each entry: `{"name": ..., "kind": "function"|"async_function"|"class", "signature": ..., "line_start": int, "line_end": int}`
-- [ ] implement `detect_constructs_go(source: str, filepath: str) -> list[dict]`
+- [x] implement `detect_constructs_go(source: str, filepath: str) -> list[dict]`
   - top-level functions and method receivers via regex (patterns documented in Technical Details)
   - keyword constructs (`defer`, `go`, `chan`, `select`, `interface`) detected in function bodies
   - each entry: `{"name": ..., "kind": "function"|"method"|"type"|"keyword", "signature": ..., "line_start": int, "line_end": int}`
-- [ ] create `tests/fixtures/sample.py` — small Python file with function, async function, class
-- [ ] create `tests/fixtures/sample.go` — small Go file with func, method, defer, goroutine
-- [ ] write tests: `detect_constructs_python` on `sample.py` → returns ≥2 entries with correct names and line ranges
-- [ ] write tests: `detect_constructs_go` on `sample.go` → returns ≥3 entries including keyword constructs
-- [ ] run tests — must pass before task 2d
+- [x] create `tests/fixtures/sample.py` — small Python file with function, async function, class
+- [x] create `tests/fixtures/sample.go` — small Go file with func, method, defer, goroutine
+- [x] write tests: `detect_constructs_python` on `sample.py` → returns ≥2 entries with correct names and line ranges
+- [x] write tests: `detect_constructs_go` on `sample.go` → returns ≥3 entries including keyword constructs
+- [x] run tests — must pass before task 2d
 
 ---
 
